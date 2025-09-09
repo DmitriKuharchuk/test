@@ -1,0 +1,95 @@
+version: "3.9"
+
+x-uid: &uid ${UID:-1000}
+x-gid: &gid ${GID:-1000}
+
+services:
+    app:
+        build:
+            context: .
+            dockerfile: Dockerfile
+            args:
+                WWWUSER: *uid
+                WWWGROUP: *gid
+        image: myapp/php83
+        container_name: myapp-app
+        working_dir: /var/www/html
+        volumes:
+            - ./:/var/www/html
+        environment:
+            PHP_IDE_CONFIG: "serverName=myapp"
+        depends_on:
+            - mysql
+            - redis
+
+    nginx:
+        image: nginx:1.27-alpine
+        container_name: myapp-nginx
+        ports:
+            - "8080:80"
+        volumes:
+            - ./:/var/www/html
+            - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+        depends_on:
+            - app
+
+    mysql:
+        image: mysql:8.0
+        container_name: myapp-mysql
+        ports:
+            - "3307:3306"
+        environment:
+            MYSQL_DATABASE: myapp
+            MYSQL_USER: myapp
+            MYSQL_PASSWORD: myapp
+            MYSQL_ROOT_PASSWORD: root
+            TZ: Europe/Paris
+        command: [
+            "--default-authentication-plugin=mysql_native_password",
+            "--sql-mode=",
+            "--innodb-buffer-pool-size=256M",
+            "--character-set-server=utf8mb4",
+            "--collation-server=utf8mb4_unicode_ci"
+        ]
+        volumes:
+            - mysql_data:/var/lib/mysql
+
+    redis:
+        image: redis:7-alpine
+        container_name: myapp-redis
+        ports:
+            - "6380:6379"
+
+    mailpit:
+        image: axllent/mailpit:latest
+        container_name: myapp-mailpit
+        ports:
+            - "8025:8025"   # Web UI
+            - "1026:1025"   # SMTP
+
+    queue:
+        image: myapp/php83
+        container_name: myapp-queue
+        working_dir: /var/www/html
+        command: ["sh", "-lc", "php artisan queue:work --sleep=1 --tries=3 --timeout=120"]
+        depends_on:
+            - app
+            - redis
+            - mysql
+        volumes:
+            - ./:/var/www/html
+
+    scheduler:
+        image: myapp/php83
+        container_name: myapp-scheduler
+        working_dir: /var/www/html
+        command: ["sh", "-lc", "while [ true ]; do php artisan schedule:run --verbose --no-interaction; sleep 60; done"]
+        depends_on:
+            - app
+            - redis
+            - mysql
+        volumes:
+            - ./:/var/www/html
+
+volumes:
+    mysql_data:
